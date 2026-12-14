@@ -1,6 +1,8 @@
 ﻿using System.ComponentModel.DataAnnotations;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using WebNgheNhac.Authorization;
 using WebNgheNhac.Data;
 using WebNgheNhac.Models;
 
@@ -83,6 +85,7 @@ namespace WebNgheNhac.Controllers
         }
 
         // 4. POST: api/albums (Thêm album mới)
+        [Authorize(Policy = PermissionCodes.AlbumsManage)]
         [HttpPost]
         public async Task<IActionResult> CreateAlbum([FromBody] CreateAlbumRequest request)
         {
@@ -112,6 +115,7 @@ namespace WebNgheNhac.Controllers
         }
 
         // 4b. PUT: api/albums/{id} (Cập nhật thông tin album)
+        [Authorize(Policy = PermissionCodes.AlbumsManage)]
         [HttpPut("{id}")]
         public async Task<IActionResult> UpdateAlbum(int id, [FromBody] CreateAlbumRequest request)
         {
@@ -143,6 +147,7 @@ namespace WebNgheNhac.Controllers
         }
 
         // 5. DELETE: api/albums/{id}
+        [Authorize(Policy = PermissionCodes.AlbumsManage)]
         [HttpDelete("{id}")]
         public async Task<IActionResult> DeleteAlbum(int id)
         {

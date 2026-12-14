@@ -1,6 +1,8 @@
 ﻿using System.ComponentModel.DataAnnotations;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using WebNgheNhac.Authorization;
 using WebNgheNhac.Data;
 using Type = WebNgheNhac.Models.Type; // Đặt alisas Type để tránh xung đột với System.Type
 
@@ -73,6 +75,7 @@ namespace WebNgheNhac.Controllers
         }
 
         // 4. POST: api/types (Thêm thể loại mới)
+        [Authorize(Policy = PermissionCodes.TypesManage)]
         [HttpPost]
         public async Task<IActionResult> CreateType([FromBody] CreateTypeRequest request)
         {
@@ -101,6 +104,7 @@ namespace WebNgheNhac.Controllers
         }
 
         // 4b. PUT: api/types/{id} (Cập nhật thông tin thể loại)
+        [Authorize(Policy = PermissionCodes.TypesManage)]
         [HttpPut("{id}")]
         public async Task<IActionResult> UpdateType(int id, [FromBody] CreateTypeRequest request)
         {
@@ -129,6 +133,7 @@ namespace WebNgheNhac.Controllers
         }
 
         // 5. DELETE: api/types/{id} (Xóa thể loại)
+        [Authorize(Policy = PermissionCodes.TypesManage)]
         [HttpDelete("{id}")]
         public async Task<IActionResult> DeleteType(int id)
         {

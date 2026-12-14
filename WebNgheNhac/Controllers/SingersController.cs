@@ -1,6 +1,8 @@
 ﻿using System.ComponentModel.DataAnnotations;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using WebNgheNhac.Authorization;
 using WebNgheNhac.Data;
 using WebNgheNhac.Models;
 
@@ -81,6 +83,7 @@ namespace WebNgheNhac.Controllers
         }
 
         // 4. POST: api/singers (Thêm ca sĩ mới)
+        [Authorize(Policy = PermissionCodes.SingersManage)]
         [HttpPost]
         public async Task<IActionResult> CreateSinger([FromBody] CreateSingerRequest request)
         {
@@ -103,6 +106,7 @@ namespace WebNgheNhac.Controllers
         }
 
         // 4b. PUT: api/singers/{id} (Cập nhật thông tin ca sĩ)
+        [Authorize(Policy = PermissionCodes.SingersManage)]
         [HttpPut("{id}")]
         public async Task<IActionResult> UpdateSinger(int id, [FromBody] CreateSingerRequest request)
         {
@@ -125,6 +129,7 @@ namespace WebNgheNhac.Controllers
         }
 
         // 5. DELETE: api/singers/{id}
+        [Authorize(Policy = PermissionCodes.SingersManage)]
         [HttpDelete("{id}")]
         public async Task<IActionResult> DeleteSinger(int id)
         {

@@ -1,7 +1,14 @@
+using System.Text;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
+using Microsoft.OpenApi.Models;
+using WebNgheNhac.Authorization;
 using WebNgheNhac.Data;
 using WebNgheNhac.Middleware;
+using WebNgheNhac.Services;
 using Supabase;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -15,6 +22,38 @@ var supabaseUrl = builder.Configuration["Supabase:Url"] ?? "";
 var supabaseKey = builder.Configuration["Supabase:Key"] ?? "";
 builder.Services.AddSingleton(provider =>
     new Supabase.Client(supabaseUrl, supabaseKey, new SupabaseOptions { AutoConnectRealtime = false }));
+
+// 3. Đăng ký các dịch vụ RBAC & JWT
+builder.Services.AddScoped<IJwtTokenService, JwtTokenService>();
+builder.Services.AddScoped<IPermissionService, PermissionService>();
+builder.Services.AddScoped<IAuthorizationHandler, PermissionHandler>();
+
+var jwtKey = builder.Configuration["Jwt:Key"] ?? "WebNgheNhac_SoundWave_SuperSecret_JwtKey_2026_32Bytes!";
+var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? "WebNgheNhacApi";
+var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "WebNgheNhacClient";
+
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidateAudience = true,
+            ValidateLifetime = true,
+            ValidateIssuerSigningKey = true,
+            ValidIssuer = jwtIssuer,
+            ValidAudience = jwtAudience,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey))
+        };
+    });
+
+builder.Services.AddAuthorization(options =>
+{
+    foreach (var perm in PermissionCodes.All)
+    {
+        options.AddPolicy(perm, policy => policy.Requirements.Add(new PermissionRequirement(perm)));
+    }
+});
 
 // Add services to the container (bỏ qua vòng lặp tuần hoàn JSON khi trả về Entity có Include)
 builder.Services.AddControllersWithViews()
@@ -31,11 +70,30 @@ builder.Services.AddCors(options =>
               .AllowAnyMethod();
     });
 });
-// Kích hoạt Swagger để sinh tài liệu API tự động
+// Kích hoạt Swagger để sinh tài liệu API tự động + hỗ trợ Bearer JWT
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
 {
     c.ResolveConflictingActions(apiDescriptions => apiDescriptions.First());
+    c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+    {
+        Name = "Authorization",
+        Type = SecuritySchemeType.Http,
+        Scheme = "Bearer",
+        BearerFormat = "JWT",
+        In = ParameterLocation.Header,
+        Description = "Nhập JWT Token nhận được sau khi đăng nhập (không cần gõ chữ Bearer)."
+    });
+    c.AddSecurityRequirement(new OpenApiSecurityRequirement
+    {
+        {
+            new OpenApiSecurityScheme
+            {
+                Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "Bearer" }
+            },
+            Array.Empty<string>()
+        }
+    });
 });
 
 var app = builder.Build();
@@ -69,6 +127,7 @@ app.UseStaticFiles(new StaticFileOptions
 
 app.UseRouting();
 
+app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
@@ -78,3 +137,5 @@ app.MapControllerRoute(
     pattern: "{controller=Home}/{action=Index}/{id?}");
 
 app.Run();
+
+public partial class Program { }

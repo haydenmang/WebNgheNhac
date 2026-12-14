@@ -1,8 +1,12 @@
 ﻿using System.ComponentModel.DataAnnotations;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using WebNgheNhac.Authorization;
 using WebNgheNhac.Data;
 using WebNgheNhac.Models;
+using WebNgheNhac.Services;
 
 namespace WebNgheNhac.Controllers
 {
@@ -11,9 +15,23 @@ namespace WebNgheNhac.Controllers
     public class AuthController : ControllerBase
     {
         private readonly WebNgheNhacDbContext _context;
-        public AuthController(WebNgheNhacDbContext context)
+        private readonly IJwtTokenService _jwtTokenService;
+        private readonly IPermissionService _permissionService;
+
+        public AuthController(
+            WebNgheNhacDbContext context,
+            IJwtTokenService jwtTokenService,
+            IPermissionService permissionService)
         {
             _context = context;
+            _jwtTokenService = jwtTokenService;
+            _permissionService = permissionService;
+        }
+
+        private int? GetCurrentUserId()
+        {
+            var raw = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            return int.TryParse(raw, out var id) ? id : null;
         }
 
         // 1. POST: api/auth/register (Đăng ký tài khoản mới)
@@ -44,9 +62,18 @@ namespace WebNgheNhac.Controllers
             _context.Users.Add(user);
             await _context.SaveChangesAsync();
 
+            // Gán vai trò mặc định theo nguyên tắc Least Privilege (User)
+            await _permissionService.EnsureUserRoleAssignedAsync(user.Id, user.Level);
+            var roles = await _permissionService.GetUserRolesAsync(user.Id);
+            var permissions = await _permissionService.GetUserPermissionsAsync(user.Id);
+            var token = _jwtTokenService.GenerateToken(user, roles, permissions);
+
             return Ok(new
             {
                 message = "Đăng ký tài khoản thành công",
+                token,
+                roles,
+                permissions,
                 user = new
                 {
                     user.Id,
@@ -117,11 +144,20 @@ namespace WebNgheNhac.Controllers
                 await _context.SaveChangesAsync();
             }
 
-            // Đăng nhập thành công -> Trả về thông tin người dùng
+            // Đảm bảo user đã được gán Role RBAC và sinh JWT Token chứa Role + Permission
+            await _permissionService.EnsureUserRoleAssignedAsync(user.Id, user.Level);
+            var roles = await _permissionService.GetUserRolesAsync(user.Id);
+            var permissions = await _permissionService.GetUserPermissionsAsync(user.Id);
+            var token = _jwtTokenService.GenerateToken(user, roles, permissions);
+
+            // Đăng nhập thành công -> Trả về JWT token & thông tin người dùng
             return Ok(new
             {
                 StatusCode = 200,
                 message = "Đăng nhập thành công",
+                token,
+                roles,
+                permissions,
                 user = new
                 {
                     user.Id,
@@ -134,9 +170,17 @@ namespace WebNgheNhac.Controllers
         }
 
         // 3. GET: api/auth/profile/{id} (Lấy thông tin tài khoản & danh sách Playlist kèm đúng số bài hát)
+        [Authorize(Policy = PermissionCodes.ProfileView)]
         [HttpGet("profile/{id}")]
         public async Task<IActionResult> GetProfile(int id)
         {
+            // Row-level Security: User thường chỉ xem được hồ sơ của chính mình
+            var currentUserId = GetCurrentUserId();
+            if (!User.IsInRole("Admin") && currentUserId != id)
+            {
+                return Forbid();
+            }
+
             var user = await _context.Users
                 .Include(u => u.Playlists)
                     .ThenInclude(p => p.PlaylistSongs)
@@ -166,9 +210,17 @@ namespace WebNgheNhac.Controllers
         }
 
         // 4. POST: api/auth/change-password (Đổi mật khẩu)
+        [Authorize(Policy = PermissionCodes.ProfileView)]
         [HttpPost("change-password")]
         public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest request)
         {
+            // Row-level Security: User thường chỉ đổi được mật khẩu của chính mình
+            var currentUserId = GetCurrentUserId();
+            if (!User.IsInRole("Admin") && currentUserId != request.UserId)
+            {
+                return Forbid();
+            }
+
             var user = await _context.Users.FindAsync(request.UserId);
             if (user == null)
             {
@@ -188,6 +240,7 @@ namespace WebNgheNhac.Controllers
         }
 
         // 5. GET: api/auth/users (Admin xem danh sách user)
+        [Authorize(Policy = PermissionCodes.UsersManage)]
         [HttpGet("users")]
         public async Task<IActionResult> GetUsers()
         {
@@ -208,6 +261,7 @@ namespace WebNgheNhac.Controllers
         }
 
         // 6. DELETE: api/auth/users/{id} (Admin xóa tài khoản)
+        [Authorize(Policy = PermissionCodes.UsersManage)]
         [HttpDelete("users/{id}")]
         public async Task<IActionResult> DeleteUser(int id)
         {
