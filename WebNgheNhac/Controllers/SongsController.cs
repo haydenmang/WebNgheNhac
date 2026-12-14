@@ -101,6 +101,65 @@ namespace WebNgheNhac.Controllers
             return Ok(new { message = "Đã tăng lượt nghe thành công!", currentPlays = song.Plays });
         }
 
+        private async Task<string?> ValidateSongRelationsAsync(int singerId, int typeId, int? albumId)
+        {
+            if (!await _context.Singers.AnyAsync(s => s.Id == singerId))
+            {
+                return "Ca sĩ được chọn không tồn tại!";
+            }
+            if (!await _context.Types.AnyAsync(t => t.Id == typeId))
+            {
+                return "Thể loại nhạc được chọn không tồn tại!";
+            }
+            if (albumId.HasValue && albumId.Value > 0 && !await _context.Albums.AnyAsync(a => a.Id == albumId.Value))
+            {
+                return "Album được chọn không tồn tại!";
+            }
+            return null;
+        }
+
+        private async Task<string> SaveAudioFileAsync(IFormFile fileAudio)
+        {
+            var audioFileName = Guid.NewGuid().ToString() + Path.GetExtension(fileAudio.FileName);
+            try
+            {
+                using var memoryStreamAudio = new MemoryStream();
+                await fileAudio.CopyToAsync(memoryStreamAudio);
+                await _supabase.Storage.From("songs").Upload(memoryStreamAudio.ToArray(), audioFileName);
+                return _supabase.Storage.From("songs").GetPublicUrl(audioFileName);
+            }
+            catch
+            {
+                var localSongsDir = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "uploads", "songs");
+                Directory.CreateDirectory(localSongsDir);
+                var localAudioPath = Path.Combine(localSongsDir, audioFileName);
+                using var fs = new FileStream(localAudioPath, FileMode.Create);
+                await fileAudio.CopyToAsync(fs);
+                return $"/uploads/songs/{audioFileName}";
+            }
+        }
+
+        private async Task<string> SaveCoverFileAsync(IFormFile fileCover)
+        {
+            var coverFileName = Guid.NewGuid().ToString() + Path.GetExtension(fileCover.FileName);
+            try
+            {
+                using var memoryStreamCover = new MemoryStream();
+                await fileCover.CopyToAsync(memoryStreamCover);
+                await _supabase.Storage.From("covers").Upload(memoryStreamCover.ToArray(), coverFileName);
+                return _supabase.Storage.From("covers").GetPublicUrl(coverFileName);
+            }
+            catch
+            {
+                var localCoversDir = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "uploads", "covers");
+                Directory.CreateDirectory(localCoversDir);
+                var localCoverPath = Path.Combine(localCoversDir, coverFileName);
+                using var fs = new FileStream(localCoverPath, FileMode.Create);
+                await fileCover.CopyToAsync(fs);
+                return $"/uploads/covers/{coverFileName}";
+            }
+        }
+
         // 4. POST: api/songs (Upload file MP3 và Ảnh lên Supabase hoặc lưu cục bộ rồi lưu vào SQL)
         [HttpPost]
         [Consumes("multipart/form-data")]
@@ -114,6 +173,11 @@ namespace WebNgheNhac.Controllers
             IFormFile fileAudio,
             IFormFile? fileCover)
         {
+            if (string.IsNullOrWhiteSpace(title))
+            {
+                return BadRequest(new { message = "Tên bài hát không được để trống!" });
+            }
+
             // Kiểm tra bắt buộc phải có file nhạc
             if (fileAudio == null || fileAudio.Length == 0)
             {
@@ -121,54 +185,23 @@ namespace WebNgheNhac.Controllers
             }
 
             int? resolvedAlbumId = albumId ?? ablumId;
-            string audioUrl = "";
-            string coverUrl = "";
-            var audioFileName = Guid.NewGuid().ToString() + Path.GetExtension(fileAudio.FileName);
+            if (resolvedAlbumId.HasValue && resolvedAlbumId.Value <= 0) resolvedAlbumId = null;
 
-            // A. Đẩy file nhạc lên bucket 'songs' của Supabase (fallback lưu vào wwwroot/uploads/songs nếu Supabase chặn quyền ghi)
-            try
+            var relationError = await ValidateSongRelationsAsync(singerId, typeId, resolvedAlbumId);
+            if (relationError != null)
             {
-                using var memoryStreamAudio = new MemoryStream();
-                await fileAudio.CopyToAsync(memoryStreamAudio);
-                await _supabase.Storage.From("songs").Upload(memoryStreamAudio.ToArray(), audioFileName);
-                audioUrl = _supabase.Storage.From("songs").GetPublicUrl(audioFileName);
-            }
-            catch
-            {
-                var localSongsDir = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "uploads", "songs");
-                Directory.CreateDirectory(localSongsDir);
-                var localAudioPath = Path.Combine(localSongsDir, audioFileName);
-                using var fs = new FileStream(localAudioPath, FileMode.Create);
-                await fileAudio.CopyToAsync(fs);
-                audioUrl = $"/uploads/songs/{audioFileName}";
+                return BadRequest(new { message = relationError });
             }
 
-            // B. Đẩy file ảnh bìa lên bucket 'covers' của Supabase (fallback lưu vào wwwroot/uploads/covers)
-            if (fileCover != null && fileCover.Length > 0)
-            {
-                var coverFileName = Guid.NewGuid().ToString() + Path.GetExtension(fileCover.FileName);
-                try
-                {
-                    using var memoryStreamCover = new MemoryStream();
-                    await fileCover.CopyToAsync(memoryStreamCover);
-                    await _supabase.Storage.From("covers").Upload(memoryStreamCover.ToArray(), coverFileName);
-                    coverUrl = _supabase.Storage.From("covers").GetPublicUrl(coverFileName);
-                }
-                catch
-                {
-                    var localCoversDir = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "uploads", "covers");
-                    Directory.CreateDirectory(localCoversDir);
-                    var localCoverPath = Path.Combine(localCoversDir, coverFileName);
-                    using var fs = new FileStream(localCoverPath, FileMode.Create);
-                    await fileCover.CopyToAsync(fs);
-                    coverUrl = $"/uploads/covers/{coverFileName}";
-                }
-            }
+            string audioUrl = await SaveAudioFileAsync(fileAudio);
+            string coverUrl = (fileCover != null && fileCover.Length > 0)
+                ? await SaveCoverFileAsync(fileCover)
+                : "";
 
-            // C. Tạo bản ghi Song mới và lưu vào SQL Server
+            // Tạo bản ghi Song mới và lưu vào SQL Server
             var song = new Song
             {
-                Title = title,
+                Title = title.Trim(),
                 SingerId = singerId,
                 TypeId = typeId,
                 AlbumId = resolvedAlbumId,
@@ -185,20 +218,32 @@ namespace WebNgheNhac.Controllers
             return Ok(new { message = "Thêm bài hát thành công", song });
         }
 
-        // 4b. POST: api/songs (Tạo bài hát qua JSON DTO)
-        [HttpPost]
+        // 4b. POST: api/songs/json (Tạo bài hát qua JSON DTO - hiển thị rõ trên Swagger không bị trùng route)
+        [HttpPost("json")]
         [Consumes("application/json")]
         public async Task<IActionResult> CreateSongFromJson([FromBody] CreateSongRequest request)
         {
+            if (string.IsNullOrWhiteSpace(request.Title))
+            {
+                return BadRequest(new { message = "Tên bài hát không được để trống!" });
+            }
+
+            int? resolvedAlbumId = (request.AlbumId.HasValue && request.AlbumId.Value > 0) ? request.AlbumId : null;
+            var relationError = await ValidateSongRelationsAsync(request.SingerId, request.TypeId, resolvedAlbumId);
+            if (relationError != null)
+            {
+                return BadRequest(new { message = relationError });
+            }
+
             var song = new Song
             {
-                Title = request.Title,
+                Title = request.Title.Trim(),
                 SingerId = request.SingerId,
                 TypeId = request.TypeId,
-                AlbumId = request.AlbumId,
+                AlbumId = resolvedAlbumId,
                 Duration = request.Duration,
-                AudioUrl = request.AudioUrl,
-                CoverUrl = request.CoverUrl,
+                AudioUrl = request.AudioUrl.Trim(),
+                CoverUrl = string.IsNullOrWhiteSpace(request.CoverUrl) ? "/images/default-cover.png" : request.CoverUrl.Trim(),
                 Plays = 0,
                 CreatedAt = DateTime.Now
             };
@@ -209,8 +254,16 @@ namespace WebNgheNhac.Controllers
             return Ok(new { message = "Thêm bài hát thành công", song });
         }
 
-        // 4c. PUT: api/songs/{id} (Cập nhật thông tin bài hát)
+        // Tương thích ngược cho client cũ gọi POST /api/songs với application/json (ẩn khỏi Swagger để tránh trùng route)
+        [HttpPost]
+        [Consumes("application/json")]
+        [ApiExplorerSettings(IgnoreApi = true)]
+        public Task<IActionResult> CreateSongFromJsonCompat([FromBody] CreateSongRequest request)
+            => CreateSongFromJson(request);
+
+        // 4c. PUT: api/songs/{id} (Cập nhật thông tin bài hát qua JSON)
         [HttpPut("{id}")]
+        [Consumes("application/json")]
         public async Task<IActionResult> UpdateSong(int id, [FromBody] UpdateSongRequest request)
         {
             var song = await _context.Songs.FindAsync(id);
@@ -219,13 +272,82 @@ namespace WebNgheNhac.Controllers
                 return NotFound(new { message = "Không tìm thấy bài hát cần sửa" });
             }
 
-            if (!string.IsNullOrWhiteSpace(request.Title)) song.Title = request.Title;
-            if (request.SingerId > 0) song.SingerId = request.SingerId;
-            if (request.TypeId > 0) song.TypeId = request.TypeId;
-            song.AlbumId = (request.AlbumId.HasValue && request.AlbumId.Value > 0) ? request.AlbumId : null;
+            int targetSingerId = request.SingerId > 0 ? request.SingerId : song.SingerId;
+            int targetTypeId = request.TypeId > 0 ? request.TypeId : song.TypeId;
+            int? targetAlbumId = (request.AlbumId.HasValue && request.AlbumId.Value > 0) ? request.AlbumId : null;
+
+            var relationError = await ValidateSongRelationsAsync(targetSingerId, targetTypeId, targetAlbumId);
+            if (relationError != null)
+            {
+                return BadRequest(new { message = relationError });
+            }
+
+            if (!string.IsNullOrWhiteSpace(request.Title)) song.Title = request.Title.Trim();
+            song.SingerId = targetSingerId;
+            song.TypeId = targetTypeId;
+            song.AlbumId = targetAlbumId;
             if (request.Duration > 0) song.Duration = request.Duration;
-            if (!string.IsNullOrWhiteSpace(request.AudioUrl)) song.AudioUrl = request.AudioUrl;
-            if (!string.IsNullOrWhiteSpace(request.CoverUrl)) song.CoverUrl = request.CoverUrl;
+            if (!string.IsNullOrWhiteSpace(request.AudioUrl)) song.AudioUrl = request.AudioUrl.Trim();
+            if (!string.IsNullOrWhiteSpace(request.CoverUrl)) song.CoverUrl = request.CoverUrl.Trim();
+
+            await _context.SaveChangesAsync();
+            return Ok(new { message = "Cập nhật bài hát thành công", song });
+        }
+
+        // 4d. PUT: api/songs/{id}/upload (Cập nhật bài hát kèm upload file MP3 / ảnh bìa mới)
+        [HttpPut("{id}/upload")]
+        [Consumes("multipart/form-data")]
+        public async Task<IActionResult> UpdateSongWithFiles(
+            int id,
+            [FromForm] string title,
+            [FromForm] int singerId,
+            [FromForm] int typeId,
+            [FromForm] int? albumId,
+            [FromForm] int duration,
+            [FromForm] string? audioUrl,
+            [FromForm] string? coverUrl,
+            IFormFile? fileAudio,
+            IFormFile? fileCover)
+        {
+            var song = await _context.Songs.FindAsync(id);
+            if (song == null)
+            {
+                return NotFound(new { message = "Không tìm thấy bài hát cần sửa" });
+            }
+
+            int targetSingerId = singerId > 0 ? singerId : song.SingerId;
+            int targetTypeId = typeId > 0 ? typeId : song.TypeId;
+            int? targetAlbumId = (albumId.HasValue && albumId.Value > 0) ? albumId : null;
+
+            var relationError = await ValidateSongRelationsAsync(targetSingerId, targetTypeId, targetAlbumId);
+            if (relationError != null)
+            {
+                return BadRequest(new { message = relationError });
+            }
+
+            if (!string.IsNullOrWhiteSpace(title)) song.Title = title.Trim();
+            song.SingerId = targetSingerId;
+            song.TypeId = targetTypeId;
+            song.AlbumId = targetAlbumId;
+            if (duration > 0) song.Duration = duration;
+
+            if (fileAudio != null && fileAudio.Length > 0)
+            {
+                song.AudioUrl = await SaveAudioFileAsync(fileAudio);
+            }
+            else if (!string.IsNullOrWhiteSpace(audioUrl))
+            {
+                song.AudioUrl = audioUrl.Trim();
+            }
+
+            if (fileCover != null && fileCover.Length > 0)
+            {
+                song.CoverUrl = await SaveCoverFileAsync(fileCover);
+            }
+            else if (!string.IsNullOrWhiteSpace(coverUrl))
+            {
+                song.CoverUrl = coverUrl.Trim();
+            }
 
             await _context.SaveChangesAsync();
             return Ok(new { message = "Cập nhật bài hát thành công", song });

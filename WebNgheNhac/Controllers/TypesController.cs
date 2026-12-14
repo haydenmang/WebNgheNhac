@@ -81,10 +81,17 @@ namespace WebNgheNhac.Controllers
                 return BadRequest(new { message = "Tên thể loại không được để trống" });
             }
 
+            var trimmedName = request.TypeName.Trim();
+            var exists = await _context.Types.AnyAsync(t => t.TypeName.ToLower() == trimmedName.ToLower());
+            if (exists)
+            {
+                return BadRequest(new { message = $"Thể loại '{trimmedName}' đã tồn tại trong hệ thống!" });
+            }
+
             var type = new Type
             {
-                TypeName = request.TypeName,
-                ImageUrl = string.IsNullOrWhiteSpace(request.ImageUrl) ? "https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad" : request.ImageUrl
+                TypeName = trimmedName,
+                ImageUrl = string.IsNullOrWhiteSpace(request.ImageUrl) ? "/images/default-cover.png" : request.ImageUrl.Trim()
             };
 
             _context.Types.Add(type);
@@ -107,8 +114,15 @@ namespace WebNgheNhac.Controllers
                 return BadRequest(new { message = "Tên thể loại không được để trống" });
             }
 
-            type.TypeName = request.TypeName;
-            if (!string.IsNullOrWhiteSpace(request.ImageUrl)) type.ImageUrl = request.ImageUrl;
+            var trimmedName = request.TypeName.Trim();
+            var duplicate = await _context.Types.AnyAsync(t => t.Id != id && t.TypeName.ToLower() == trimmedName.ToLower());
+            if (duplicate)
+            {
+                return BadRequest(new { message = $"Thể loại '{trimmedName}' đã tồn tại trong hệ thống!" });
+            }
+
+            type.TypeName = trimmedName;
+            if (!string.IsNullOrWhiteSpace(request.ImageUrl)) type.ImageUrl = request.ImageUrl.Trim();
 
             await _context.SaveChangesAsync();
             return Ok(new { message = "Cập nhật thể loại thành công", type });

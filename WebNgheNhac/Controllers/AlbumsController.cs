@@ -91,10 +91,16 @@ namespace WebNgheNhac.Controllers
                 return BadRequest(new { message = "Tên album không được để trống" });
             }
 
+            var singerExists = await _context.Singers.AnyAsync(s => s.Id == request.SingerId);
+            if (!singerExists)
+            {
+                return BadRequest(new { message = "Ca sĩ sở hữu album không tồn tại!" });
+            }
+
             var album = new Album
             {
-                AlbumName = request.AlbumName,
-                CoverUrl = string.IsNullOrWhiteSpace(request.CoverUrl) ? "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4" : request.CoverUrl,
+                AlbumName = request.AlbumName.Trim(),
+                CoverUrl = string.IsNullOrWhiteSpace(request.CoverUrl) ? "/images/default-cover.png" : request.CoverUrl.Trim(),
                 SingerId = request.SingerId,
                 CreatedAt = DateTime.Now
             };
@@ -119,9 +125,18 @@ namespace WebNgheNhac.Controllers
                 return BadRequest(new { message = "Tên album không được để trống" });
             }
 
-            album.AlbumName = request.AlbumName;
-            if (request.SingerId > 0) album.SingerId = request.SingerId;
-            if (!string.IsNullOrWhiteSpace(request.CoverUrl)) album.CoverUrl = request.CoverUrl;
+            if (request.SingerId > 0)
+            {
+                var singerExists = await _context.Singers.AnyAsync(s => s.Id == request.SingerId);
+                if (!singerExists)
+                {
+                    return BadRequest(new { message = "Ca sĩ sở hữu album không tồn tại!" });
+                }
+                album.SingerId = request.SingerId;
+            }
+
+            album.AlbumName = request.AlbumName.Trim();
+            if (!string.IsNullOrWhiteSpace(request.CoverUrl)) album.CoverUrl = request.CoverUrl.Trim();
 
             await _context.SaveChangesAsync();
             return Ok(new { message = "Cập nhật album thành công", album });

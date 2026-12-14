@@ -33,7 +33,10 @@ builder.Services.AddCors(options =>
 });
 // Kích hoạt Swagger để sinh tài liệu API tự động
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerGen(c =>
+{
+    c.ResolveConflictingActions(apiDescriptions => apiDescriptions.First());
+});
 
 var app = builder.Build();
 // Bật trang giao diện Swagger UI khi chạy ứng dụng

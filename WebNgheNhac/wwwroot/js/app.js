@@ -68,6 +68,24 @@ const SEED_DATA = {
 };
 
 // ── 1. GLOBAL STATE ──
+function loadFavoritesForUser(user) {
+  if (!user || !user.id) return [];
+  try {
+    const raw = localStorage.getItem(`sw_favorites_user_${user.id}`);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function saveFavoritesForUser(user, favs) {
+  if (!user || !user.id) return;
+  localStorage.setItem(`sw_favorites_user_${user.id}`, JSON.stringify(favs || []));
+}
+
+const initialSavedUser = JSON.parse(localStorage.getItem('sw_user') || 'null');
+
 let state = {
   songs: [...SEED_DATA.songs],
   singers: [...SEED_DATA.singers],
@@ -75,8 +93,8 @@ let state = {
   types: [...SEED_DATA.types],
   playlists: [...SEED_DATA.playlists],
   users: [...SEED_DATA.users],
-  favorites: JSON.parse(localStorage.getItem('sw_favorites') || '[1, 4, 9, 17]'),
-  currentUser: JSON.parse(localStorage.getItem('sw_user') || 'null'),
+  favorites: loadFavoritesForUser(initialSavedUser),
+  currentUser: initialSavedUser,
   currentSong: null,
   isPlaying: false,
   isShuffle: false,
@@ -807,8 +825,21 @@ function updatePlayerLikeButtonUI() {
   }
 }
 
+function syncCurrentUserFavorites() {
+  state.favorites = loadFavoritesForUser(state.currentUser);
+  updatePlayerLikeButtonUI();
+  renderHomeSongs();
+  renderSearchAll();
+  if (router.getCurrent() === 'favorites') renderFavoritesPage();
+}
+
 function toggleFavorite(songId, event) {
   if (event) event.stopPropagation();
+  if (!state.currentUser) {
+    showToast('🔒 Vui lòng đăng nhập để lưu bài hát yêu thích!', true);
+    openAuthModal('login');
+    return;
+  }
   const idx = state.favorites.indexOf(songId);
   if (idx > -1) {
     state.favorites.splice(idx, 1);
@@ -817,7 +848,7 @@ function toggleFavorite(songId, event) {
     state.favorites.push(songId);
     showToast('Đã thêm vào bài hát yêu thích ❤️');
   }
-  localStorage.setItem('sw_favorites', JSON.stringify(state.favorites));
+  saveFavoritesForUser(state.currentUser, state.favorites);
   updatePlayerLikeButtonUI();
   renderHomeSongs();
   renderSearchAll();
@@ -832,7 +863,25 @@ document.getElementById('playerLikeBtn')?.addEventListener('click', (e) => {
 
 function renderFavoritesPage() {
   const container = document.getElementById('favoritesSongsList');
+  const playBtn = document.getElementById('btnPlayAllFavorites');
   if (!container) return;
+
+  if (!state.currentUser) {
+    if (playBtn) playBtn.style.display = 'none';
+    container.innerHTML = `
+      <div style="text-align:center; padding:48px 20px; background:rgba(255,255,255,0.03); border:1px dashed rgba(255,255,255,0.12); border-radius:16px">
+        <div style="font-size:46px; margin-bottom:12px">🔒</div>
+        <h3 style="font-size:18px; font-weight:700; margin-bottom:8px; color:#fff">Đăng nhập để sử dụng Bài hát yêu thích</h3>
+        <p style="color:var(--muted2); font-size:13px; margin-bottom:18px">Mỗi tài khoản có bộ sưu tập bài hát thả tim riêng biệt. Hãy đăng nhập để lưu giai điệu của bạn!</p>
+        <button class="btn-hero-play" onclick="openAuthModal('login')">
+          <span>✦ Đăng nhập ngay</span>
+        </button>
+      </div>
+    `;
+    return;
+  }
+
+  if (playBtn) playBtn.style.display = '';
   const favSongs = state.songs.filter(s => state.favorites.includes(s.id));
   if (favSongs.length === 0) {
     container.innerHTML = `
@@ -847,11 +896,18 @@ function renderFavoritesPage() {
 }
 
 document.getElementById('btnPlayAllFavorites')?.addEventListener('click', () => {
+  if (!state.currentUser) {
+    showToast('🔒 Vui lòng đăng nhập để phát bài hát yêu thích!', true);
+    openAuthModal('login');
+    return;
+  }
   const favSongs = state.songs.filter(s => state.favorites.includes(s.id));
   if (favSongs.length > 0) {
     state.currentPlaylistQueue = [...favSongs];
     setPlayerSong(favSongs[0], true);
     showToast(`Bắt đầu phát ${favSongs.length} bài hát yêu thích`);
+  } else {
+    showToast('Danh sách yêu thích của bạn đang trống!', true);
   }
 });
 
@@ -974,14 +1030,40 @@ function handleSearch(query) {
     try {
       const res = await fetch(`${API_BASE}/search?keyword=${encodeURIComponent(query.trim())}`);
       if (res && res.ok) {
+        const currentInput = (searchInput ? searchInput.value : query).trim().toLowerCase();
+        if (currentInput !== q) return;
+
         const apiData = await res.json();
         const apiAlbums = apiData.albums ?? apiData.Albums ?? [];
         const apiSingers = apiData.singers ?? apiData.Singers ?? [];
+        const apiSongsRaw = apiData.songs ?? apiData.Songs ?? [];
+
         if (apiAlbums.length > 0 || apiSingers.length > 0) {
           renderSearchMatchedAlbumsAndArtists(
             apiAlbums.length > 0 ? apiAlbums : matchedAlbums,
             apiSingers.length > 0 ? apiSingers : matchedSingers
           );
+        }
+
+        if (Array.isArray(apiSongsRaw) && apiSongsRaw.length > 0) {
+          const enrichedApiSongs = apiSongsRaw.map(enrichSongMetadata);
+          enrichedApiSongs.forEach(s => {
+            if (s.id && !state.songs.some(existing => existing.id === s.id)) {
+              state.songs.push(s);
+            }
+          });
+
+          const seenIds = new Set(matches.map(s => s.id));
+          const mergedSongs = [...matches];
+          enrichedApiSongs.forEach(s => {
+            if (s.id && !seenIds.has(s.id)) {
+              seenIds.add(s.id);
+              mergedSongs.push(s);
+            }
+          });
+
+          count.textContent = `Tìm thấy ${mergedSongs.length} bài hát phù hợp`;
+          list.innerHTML = mergedSongs.map((s, idx) => createSongRowHTML(s, idx + 1)).join('');
         }
       }
     } catch (_) { }
@@ -1481,6 +1563,7 @@ function handleLogout() {
   state.currentUser = null;
   localStorage.removeItem('sw_user');
   document.body.classList.remove('admin-mode');
+  syncCurrentUserFavorites();
   updateUserUI();
   if (router.getCurrent() === 'library') showLibraryList();
   router.go('home');
@@ -1685,6 +1768,7 @@ async function handleLoginSubmit(e) {
         const loggedUser = normalizeUserPayload(data.user || data);
         state.currentUser = loggedUser;
         localStorage.setItem('sw_user', JSON.stringify(loggedUser));
+        syncCurrentUserFavorites();
         closeAuthModal();
         if (loggedUser.level === 1) {
           await loadAdminDataFromApi();
@@ -1701,37 +1785,37 @@ async function handleLoginSubmit(e) {
         }
         return;
       } else {
-        // Nếu là tài khoản seed mặc định (admin / mck_fan / obito_fan / wxrdie_fan với pass 123456) thì cho phép fallback nếu hash seed trong SQL chưa băm chuẩn BCrypt
-        const seedMatch = SEED_DATA.users.find(u => u.username.toLowerCase() === username.toLowerCase());
-        if (!seedMatch || password !== '123456') {
+        // Khi Backend đang online và trả về 401/400 -> chặn ngay, không dùng fallback vượt mật khẩu đã đổi
+        if (res.status !== 400 && res.status < 500) {
           const errData = await res.json().catch(() => null);
           showToast(errData?.message || 'Tên đăng nhập hoặc mật khẩu không chính xác!', true);
-          return;
         }
+        return;
       }
     }
   } catch (err) {
     console.log('Login API offline, falling back to local verification.');
   }
 
-  // Fallback verification against local seed users
+  // Fallback chỉ chạy khi mất kết nối hoàn toàn tới máy chủ Backend
   const found = state.users.find(u => u.username.toLowerCase() === username.toLowerCase())
     || SEED_DATA.users.find(u => u.username.toLowerCase() === username.toLowerCase());
   if (found && password === '123456') {
     state.currentUser = found;
     localStorage.setItem('sw_user', JSON.stringify(found));
+    syncCurrentUserFavorites();
     closeAuthModal();
     if (found.level === 1) {
       await loadAdminDataFromApi();
       currentAdminSection = 'dashboard';
       updateUserUI();
-      showToast(`👑 Đăng nhập Quản trị viên thành công! Xin chào ${found.fullName}`);
+      showToast(`👑 Đăng nhập Quản trị viên (Offline)! Xin chào ${found.fullName}`);
       router.go('admin');
     } else {
       await loadUserPlaylistsFromApi(found.id);
       updateUserUI();
       if (router.getCurrent() === 'library') showLibraryList();
-      showToast(`🎵 Đăng nhập thành công! Chào mừng ${found.fullName}`);
+      showToast(`🎵 Đăng nhập thành công (Offline)! Chào mừng ${found.fullName}`);
       router.go('home');
     }
   } else {
@@ -1763,32 +1847,22 @@ async function handleRegisterSubmit(e) {
       const regUser = normalizeUserPayload(data.user || data);
       state.currentUser = regUser;
       localStorage.setItem('sw_user', JSON.stringify(regUser));
+      syncCurrentUserFavorites();
       await loadUserPlaylistsFromApi(regUser.id);
       updateUserUI();
       closeAuthModal();
       showToast('Đăng ký tài khoản thành công!');
       return;
     } else if (res && !res.ok) {
-      const errData = await res.json().catch(() => null);
-      showToast(errData?.message || 'Đăng ký không thành công!', true);
+      if (res.status !== 400 && res.status < 500) {
+        const errData = await res.json().catch(() => null);
+        showToast(errData?.message || 'Đăng ký không thành công!', true);
+      }
       return;
     }
-  } catch (err) { }
-
-  // Fallback register
-  const newUser = {
-    id: Date.now(),
-    username,
-    fullName: fullName || username,
-    level: 0,
-    avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde'
-  };
-  state.users.push(newUser);
-  state.currentUser = newUser;
-  localStorage.setItem('sw_user', JSON.stringify(newUser));
-  updateUserUI();
-  closeAuthModal();
-  showToast('Đăng ký tài khoản mới thành công!');
+  } catch (err) {
+    showToast('Không thể kết nối máy chủ để đăng ký tài khoản!', true);
+  }
 }
 
 async function handleChangePasswordSubmit(e) {
@@ -1826,11 +1900,9 @@ async function handleChangePasswordSubmit(e) {
       }
       return;
     }
-  } catch (err) { }
-
-  document.getElementById('formChangePassword')?.reset();
-  closeAuthModal();
-  showToast('Đổi mật khẩu thành công!');
+  } catch (err) {
+    showToast('Không thể kết nối máy chủ để đổi mật khẩu!', true);
+  }
 }
 
 // ── 12. SONG OPTIONS MENU & ADD TO PLAYLIST MODAL ──
@@ -2533,7 +2605,7 @@ async function handleAddSongSubmit(e) {
   const album = albumId ? state.albums.find(a => (a.id ?? a.Id) === albumId) : null;
   const fallbackCover = inputCoverUrl || (album ? (album.coverUrl ?? album.CoverUrl) : 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4');
 
-  // Chế độ Sửa bài hát (PUT /api/songs/{id} - UC13)
+  // Chế độ Sửa bài hát (PUT /api/songs/{id} hoặc PUT /api/songs/{id}/upload - UC13)
   if (editingSongId) {
     const existing = state.songs.find(s => s.id === editingSongId);
     const updatePayload = {
@@ -2545,14 +2617,53 @@ async function handleAddSongSubmit(e) {
       audioUrl: inputAudioUrl || existing?.audioUrl || SEED_DATA.songs[0].audioUrl,
       coverUrl: inputCoverUrl || existing?.coverUrl || fallbackCover
     };
+
+    const btnEdit = document.getElementById('btnSubmitSongUpload');
+    if (btnEdit) {
+      btnEdit.disabled = true;
+      btnEdit.textContent = '⏳ Đang cập nhật bài hát...';
+    }
+
+    let savedSong = null;
     try {
-      const res = await safeFetch(`${API_BASE}/songs/${editingSongId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updatePayload)
-      });
+      let res = null;
+      if (fileAudio || fileCover) {
+        const formData = new FormData();
+        formData.append('title', title);
+        formData.append('singerId', singerId);
+        formData.append('typeId', typeId);
+        if (albumId) formData.append('albumId', albumId);
+        formData.append('duration', duration);
+        formData.append('audioUrl', updatePayload.audioUrl);
+        formData.append('coverUrl', updatePayload.coverUrl);
+        if (fileAudio) formData.append('fileAudio', fileAudio);
+        if (fileCover) formData.append('fileCover', fileCover);
+
+        res = await safeFetch(`${API_BASE}/songs/${editingSongId}/upload`, {
+          method: 'PUT',
+          body: formData
+        });
+      } else {
+        res = await safeFetch(`${API_BASE}/songs/${editingSongId}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(updatePayload)
+        });
+      }
+
       if (res && !res.ok) return;
-    } catch (err) { }
+      if (res && res.ok) {
+        const data = await res.json().catch(() => null);
+        savedSong = data?.song ?? data;
+      }
+    } catch (err) {
+      return;
+    } finally {
+      if (btnEdit) {
+        btnEdit.disabled = false;
+        btnEdit.textContent = '💾 Lưu Cập Nhật Bài Hát';
+      }
+    }
 
     if (existing) {
       existing.title = title;
@@ -2563,8 +2674,8 @@ async function handleAddSongSubmit(e) {
       existing.albumId = albumId;
       existing.albumName = album ? (album.albumName ?? album.AlbumName) : null;
       existing.duration = duration;
-      existing.audioUrl = updatePayload.audioUrl;
-      existing.coverUrl = updatePayload.coverUrl;
+      existing.audioUrl = savedSong?.audioUrl ?? savedSong?.AudioUrl ?? updatePayload.audioUrl;
+      existing.coverUrl = savedSong?.coverUrl ?? savedSong?.CoverUrl ?? updatePayload.coverUrl;
     }
     editingSongId = null;
     closeModal('modalAddSong');
@@ -2607,12 +2718,12 @@ async function handleAddSongSubmit(e) {
       formData.append('title', title);
       formData.append('singerId', singerId);
       formData.append('typeId', typeId);
-      if (albumId) formData.append('ablumId', albumId);
+      if (albumId) formData.append('albumId', albumId);
       formData.append('duration', duration);
       formData.append('fileAudio', fileAudio);
       if (fileCover) formData.append('fileCover', fileCover);
 
-      // Thử upload Multipart lên Supabase trước; nếu Supabase chặn quyền ghi (HTTP 500) thì tự động lưu bản ghi vào SQL Server qua endpoint JSON của SongsController
+      // Thử upload Multipart lên Supabase/Local trước; nếu lỗi thì lưu bản ghi qua endpoint JSON của SongsController
       res = await fetch(`${API_BASE}/songs`, {
         method: 'POST',
         body: formData
@@ -2627,7 +2738,7 @@ async function handleAddSongSubmit(e) {
           coverUrl: fallbackCover
         };
         if (albumId && albumId >= 1) fallbackPayload.albumId = albumId;
-        res = await safeFetch(`${API_BASE}/songs`, {
+        res = await safeFetch(`${API_BASE}/songs/json`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(fallbackPayload)
@@ -2644,7 +2755,7 @@ async function handleAddSongSubmit(e) {
       };
       if (albumId && albumId >= 1) payload.albumId = albumId;
 
-      res = await safeFetch(`${API_BASE}/songs`, {
+      res = await safeFetch(`${API_BASE}/songs/json`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
