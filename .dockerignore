@@ -1,0 +1,12 @@
+**/.git
+**/.vs
+**/.vscode
+**/bin
+**/obj
+**/TestResults
+WebNgheNhac.Tests/
+WebNgheNhac.IntegrationTests/
+songs_mp3/
+Tài liệu/
+postman/
+*.md

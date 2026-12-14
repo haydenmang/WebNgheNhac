@@ -1,0 +1,71 @@
+name: CI-CD Pipeline
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+  workflow_dispatch:
+
+jobs:
+  ci-test:
+    name: CI - Build, Unit Test & API Integration Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout mã nguồn
+        uses: actions/checkout@v4
+
+      - name: Cài đặt .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Khôi phục gói NuGet (Restore)
+        run: dotnet restore WebNgheNhac.sln
+
+      - name: Biên dịch toàn bộ Solution (Build)
+        run: dotnet build WebNgheNhac.sln --configuration Release --no-restore
+
+      - name: Chạy Unit Test & Integration Test + Code Coverage
+        run: dotnet test WebNgheNhac.sln --configuration Release --no-build --verbosity normal --collect:"XPlat Code Coverage"
+
+      - name: Lưu báo cáo Code Coverage (Artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: code-coverage-report
+          path: "**/coverage.cobertura.xml"
+
+  cd-package:
+    name: CD - Publish Artifact & Build Docker Image
+    needs: ci-test
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout mã nguồn
+        uses: actions/checkout@v4
+
+      - name: Cài đặt .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Đóng gói bản phát hành (dotnet publish)
+        run: dotnet publish WebNgheNhac/WebNgheNhac.csproj --configuration Release --output ./publish
+
+      - name: Lưu gói phát hành Release Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: webnghenhac-release-artifact
+          path: ./publish
+
+      - name: Thiết lập Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build kiểm chứng Docker Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          tags: soundwave-webnghenhac:latest

@@ -150,6 +150,8 @@ coverage*.info
 # Visual Studio code coverage results
 *.coverage
 *.coveragexml
+TestResults/
+publish/
 
 # NCrunch
 _NCrunch_*
