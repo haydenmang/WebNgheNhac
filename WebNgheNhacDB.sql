@@ -1,0 +1,144 @@
+-- ========================================================
+-- TÊN DỰ ÁN: WEBSITE NGHE NHẠC TRỰC TUYẾN (WEB MUSIC ONLINE)
+-- HỆ QUẢN TRỊ: MICROSOFT SQL SERVER
+-- TÁC GIẢ: NHÓM ĐỒ ÁN CÔNG NGHỆ THIẾT KẾ WEB NÂNG CAO
+-- ========================================================
+
+-- 1. TẠO CƠ SỞ DỮ LIỆU
+IF NOT EXISTS (SELECT * FROM sys.databases WHERE name = 'WebNgheNhacDB')
+BEGIN
+    CREATE DATABASE WebNgheNhacDB;
+END
+GO
+
+USE WebNgheNhacDB;
+GO
+
+-- 2. XÓA BẢNG NẾU ĐÃ TỒN TẠI (ĐỂ CHẠY LẠI MÀ KHÔNG BỊ LỖI KHÓA NGOẠI)
+IF OBJECT_ID('RolePermissions', 'U') IS NOT NULL DROP TABLE RolePermissions;
+IF OBJECT_ID('UserRoles', 'U') IS NOT NULL DROP TABLE UserRoles;
+IF OBJECT_ID('Permissions', 'U') IS NOT NULL DROP TABLE Permissions;
+IF OBJECT_ID('Roles', 'U') IS NOT NULL DROP TABLE Roles;
+IF OBJECT_ID('Playlist_Songs', 'U') IS NOT NULL DROP TABLE Playlist_Songs;
+IF OBJECT_ID('Playlists', 'U') IS NOT NULL DROP TABLE Playlists;
+IF OBJECT_ID('Songs', 'U') IS NOT NULL DROP TABLE Songs;
+IF OBJECT_ID('Albums', 'U') IS NOT NULL DROP TABLE Albums;
+IF OBJECT_ID('Types', 'U') IS NOT NULL DROP TABLE Types;
+IF OBJECT_ID('Singers', 'U') IS NOT NULL DROP TABLE Singers;
+IF OBJECT_ID('Users', 'U') IS NOT NULL DROP TABLE Users;
+GO
+
+-- 3. TẠO BẢNG USERS (TÀI KHOẢN NGƯỜI DÙNG & QUẢN TRỊ VIÊN)
+CREATE TABLE Users (
+    Id INT IDENTITY(1,1) PRIMARY KEY,
+    Username NVARCHAR(50) NOT NULL UNIQUE,
+    PasswordHash NVARCHAR(255) NOT NULL,
+    FullName NVARCHAR(100) NULL,
+    Avatar NVARCHAR(500) NULL DEFAULT '/images/default-avatar.png',
+    Level INT NOT NULL DEFAULT 0, -- 0: User, 1: Admin
+    CreatedAt DATETIME NOT NULL DEFAULT GETDATE()
+);
+GO
+
+-- 4. TẠO BẢNG SINGERS (CA SĨ / NGHỆ SĨ)
+CREATE TABLE Singers (
+    Id INT IDENTITY(1,1) PRIMARY KEY,
+    Name NVARCHAR(100) NOT NULL,
+    Avatar NVARCHAR(500) NULL,
+    Bio NVARCHAR(1000) NULL
+);
+GO
+
+-- 5. TẠO BẢNG TYPES (THỂ LOẠI NHẠC)
+CREATE TABLE Types (
+    Id INT IDENTITY(1,1) PRIMARY KEY,
+    TypeName NVARCHAR(50) NOT NULL UNIQUE,
+    ImageUrl NVARCHAR(500) NULL
+);
+GO
+
+-- 6. TẠO BẢNG ALBUMS (ALBUM BÀI HÁT)
+CREATE TABLE Albums (
+    Id INT IDENTITY(1,1) PRIMARY KEY,
+    AlbumName NVARCHAR(100) NOT NULL,
+    CoverUrl NVARCHAR(500) NULL,
+    SingerId INT NOT NULL,
+    CreatedAt DATETIME NOT NULL DEFAULT GETDATE(),
+    CONSTRAINT FK_Albums_Singers FOREIGN KEY (SingerId) REFERENCES Singers(Id) ON DELETE CASCADE
+);
+GO
+
+-- 7. TẠO BẢNG SONGS (BÀI HÁT - TRUNG TÂM HỆ THỐNG)
+CREATE TABLE Songs (
+    Id INT IDENTITY(1,1) PRIMARY KEY,
+    Title NVARCHAR(200) NOT NULL,
+    AudioUrl NVARCHAR(500) NOT NULL,
+    CoverUrl NVARCHAR(500) NULL,
+    Duration INT NOT NULL DEFAULT 0, -- Thời lượng tính bằng giây
+    Plays INT NOT NULL DEFAULT 0,    -- Số lượt nghe
+    SingerId INT NOT NULL,
+    TypeId INT NOT NULL,
+    AlbumId INT NULL,                -- Cho phép NULL nếu là Single
+    CreatedAt DATETIME NOT NULL DEFAULT GETDATE(),
+    
+    CONSTRAINT FK_Songs_Singers FOREIGN KEY (SingerId) REFERENCES Singers(Id),
+    CONSTRAINT FK_Songs_Types FOREIGN KEY (TypeId) REFERENCES Types(Id),
+    CONSTRAINT FK_Songs_Albums FOREIGN KEY (AlbumId) REFERENCES Albums(Id) ON DELETE SET NULL
+);
+GO
+
+-- 8. TẠO BẢNG PLAYLISTS (DANH SÁCH PHÁT CÁ NHÂN)
+CREATE TABLE Playlists (
+    Id INT IDENTITY(1,1) PRIMARY KEY,
+    Name NVARCHAR(100) NOT NULL,
+    UserId INT NOT NULL,
+    CreatedAt DATETIME NOT NULL DEFAULT GETDATE(),
+    CONSTRAINT FK_Playlists_Users FOREIGN KEY (UserId) REFERENCES Users(Id) ON DELETE CASCADE
+);
+GO
+
+-- 9. TẠO BẢNG PLAYLIST_SONGS (BẢNG TRUNG GIAN QUAN HỆ N-N)
+CREATE TABLE Playlist_Songs (
+    PlaylistId INT NOT NULL,
+    SongId INT NOT NULL,
+    AddedAt DATETIME NOT NULL DEFAULT GETDATE(),
+    
+    CONSTRAINT PK_Playlist_Songs PRIMARY KEY (PlaylistId, SongId),
+    CONSTRAINT FK_PlaylistSongs_Playlists FOREIGN KEY (PlaylistId) REFERENCES Playlists(Id) ON DELETE CASCADE,
+    CONSTRAINT FK_PlaylistSongs_Songs FOREIGN KEY (SongId) REFERENCES Songs(Id) ON DELETE CASCADE
+);
+GO
+
+-- 10. CÁC BẢNG PHÂN QUYỀN RBAC (ROLES, PERMISSIONS, USERROLES, ROLEPERMISSIONS)
+CREATE TABLE Roles (
+    Id INT IDENTITY(1,1) PRIMARY KEY,
+    Name NVARCHAR(50) NOT NULL UNIQUE,
+    Description NVARCHAR(200) NULL
+);
+GO
+
+CREATE TABLE Permissions (
+    Id INT IDENTITY(1,1) PRIMARY KEY,
+    Code NVARCHAR(100) NOT NULL UNIQUE,
+    Description NVARCHAR(200) NULL
+);
+GO
+
+CREATE TABLE UserRoles (
+    UserId INT NOT NULL,
+    RoleId INT NOT NULL,
+    CONSTRAINT PK_UserRoles PRIMARY KEY (UserId, RoleId),
+    CONSTRAINT FK_UserRoles_Users FOREIGN KEY (UserId) REFERENCES Users(Id) ON DELETE CASCADE,
+    CONSTRAINT FK_UserRoles_Roles FOREIGN KEY (RoleId) REFERENCES Roles(Id) ON DELETE CASCADE
+);
+GO
+
+CREATE TABLE RolePermissions (
+    RoleId INT NOT NULL,
+    PermissionId INT NOT NULL,
+    CONSTRAINT PK_RolePermissions PRIMARY KEY (RoleId, PermissionId),
+    CONSTRAINT FK_RolePermissions_Roles FOREIGN KEY (RoleId) REFERENCES Roles(Id) ON DELETE CASCADE,
+    CONSTRAINT FK_RolePermissions_Permissions FOREIGN KEY (PermissionId) REFERENCES Permissions(Id) ON DELETE CASCADE
+);
+GO
+

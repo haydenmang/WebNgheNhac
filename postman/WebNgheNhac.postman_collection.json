@@ -1,0 +1,272 @@
+{
+  "info": {
+    "name": "WebNgheNhac API Test Collection (RBAC + CRUD)",
+    "description": "Bộ kiểm thử API tự động cho SoundWave WebNgheNhac (ASP.NET Core 8 + RBAC JWT). Hỗ trợ chạy Collection Runner.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. Public Catalog (Không cần đăng nhập)",
+      "item": [
+        {
+          "name": "GET Danh sách bài hát (Phân trang)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code là 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Thời gian phản hồi dưới 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Cấu trúc JSON có data, total, page', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json).to.have.property('data');",
+                  "  pm.expect(json).to.have.property('total');",
+                  "  pm.expect(json.data).to.be.an('array');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/songs?page=1&pageSize=20"
+          }
+        },
+        {
+          "name": "GET Bài hát không tồn tại (404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Trả về 404 Not Found', () => pm.response.to.have.status(404));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/songs/99999"
+          }
+        },
+        {
+          "name": "GET Tìm kiếm toàn cục (?keyword=mck)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code là 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Trả về đủ songs, singers, albums', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json).to.have.property('songs');",
+                  "  pm.expect(json).to.have.property('singers');",
+                  "  pm.expect(json).to.have.property('albums');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/search?keyword=mck"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Auth & RBAC Security Checks",
+      "item": [
+        {
+          "name": "DELETE Bài hát không có Token -> 401 Unauthorized",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Chặn truy cập không có Token (401)', () => pm.response.to.have.status(401));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/api/songs/99999"
+          }
+        },
+        {
+          "name": "POST Login User thường (mck_fan) -> Lưu userToken",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Đăng nhập thành công 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Có trả về JWT token và Role User', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json).to.have.property('token');",
+                  "  pm.expect(json.roles).to.include('User');",
+                  "  pm.environment.set('userToken', json.token);",
+                  "  pm.environment.set('token', json.token);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"username\": \"mck_fan\", \"password\": \"123456\"}"
+            },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "DELETE Bài hát bằng userToken -> 403 Forbidden",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('RBAC chặn User thường xóa bài hát (403)', () => pm.response.to.have.status(403));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{userToken}}" }],
+            "url": "{{baseUrl}}/api/songs/99999"
+          }
+        },
+        {
+          "name": "GET Playlist của user khác (Row-level Security) -> 403 Forbidden",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Row-level Security chặn xem playlist người khác (403)', () => pm.response.to.have.status(403));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{userToken}}" }],
+            "url": "{{baseUrl}}/api/playlists/user/3"
+          }
+        },
+        {
+          "name": "GET Playlist của chính mình (mck_fan) -> 200 OK",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Xem playlist chính mình thành công (200)', () => pm.response.to.have.status(200));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{userToken}}" }],
+            "url": "{{baseUrl}}/api/playlists/user/2"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Admin RBAC (Quản trị hệ thống)",
+      "item": [
+        {
+          "name": "POST Login Admin (admin) -> Lưu adminToken",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Đăng nhập Admin thành công 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Có trả về JWT token và Role Admin', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json).to.have.property('token');",
+                  "  pm.expect(json.roles).to.include('Admin');",
+                  "  pm.environment.set('adminToken', json.token);",
+                  "  pm.environment.set('token', json.token);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"username\": \"admin\", \"password\": \"123456\"}"
+            },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "GET Danh sách người dùng (Admin) -> 200 OK",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Admin xem danh sách Users thành công (200)', () => pm.response.to.have.status(200));",
+                  "pm.test('Trả về mảng người dùng', () => pm.expect(pm.response.json()).to.be.an('array'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/auth/users"
+          }
+        },
+        {
+          "name": "POST Tạo thể loại trùng tên ('Trap') -> 400 Bad Request",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Chặn trùng tên thể loại trả về 400', () => pm.response.to.have.status(400));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"typeName\": \"Trap\"}"
+            },
+            "url": "{{baseUrl}}/api/types"
+          }
+        }
+      ]
+    }
+  ]
+}

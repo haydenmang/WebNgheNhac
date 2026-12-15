@@ -201,10 +201,15 @@ function showToast(message, type = 'info') {
   }, 3200);
 }
 
-// Global safeFetch helper wrapping fetch() in try-catch with specific error handling
+// Global safeFetch helper wrapping fetch() with automatic JWT Bearer token & error handling
 async function safeFetch(url, options = {}) {
   try {
-    const res = await fetch(url, options);
+    const token = localStorage.getItem('sw_token');
+    const mergedHeaders = { ...(options.headers || {}) };
+    if (token && !mergedHeaders['Authorization']) {
+      mergedHeaders['Authorization'] = `Bearer ${token}`;
+    }
+    const res = await fetch(url, { ...options, headers: mergedHeaders });
     if (!res.ok) {
       if (res.status === 400) {
         let errData = null;
@@ -216,6 +221,8 @@ async function safeFetch(url, options = {}) {
         } else {
           showToast('Yêu cầu không hợp lệ (400)', 'error');
         }
+      } else if (res.status === 403) {
+        showToast('Bạn không có quyền thực hiện thao tác này (403 Forbidden)', 'error');
       } else if (res.status >= 500) {
         showToast('Lỗi hệ thống, vui lòng thử lại', 'error');
       }
@@ -1562,6 +1569,7 @@ function updateUserUI() {
 function handleLogout() {
   state.currentUser = null;
   localStorage.removeItem('sw_user');
+  localStorage.removeItem('sw_token');
   document.body.classList.remove('admin-mode');
   syncCurrentUserFavorites();
   updateUserUI();
@@ -1768,6 +1776,7 @@ async function handleLoginSubmit(e) {
         const loggedUser = normalizeUserPayload(data.user || data);
         state.currentUser = loggedUser;
         localStorage.setItem('sw_user', JSON.stringify(loggedUser));
+        if (data.token) localStorage.setItem('sw_token', data.token);
         syncCurrentUserFavorites();
         closeAuthModal();
         if (loggedUser.level === 1) {
@@ -1847,6 +1856,7 @@ async function handleRegisterSubmit(e) {
       const regUser = normalizeUserPayload(data.user || data);
       state.currentUser = regUser;
       localStorage.setItem('sw_user', JSON.stringify(regUser));
+      if (data.token) localStorage.setItem('sw_token', data.token);
       syncCurrentUserFavorites();
       await loadUserPlaylistsFromApi(regUser.id);
       updateUserUI();
@@ -2724,8 +2734,12 @@ async function handleAddSongSubmit(e) {
       if (fileCover) formData.append('fileCover', fileCover);
 
       // Thử upload Multipart lên Supabase/Local trước; nếu lỗi thì lưu bản ghi qua endpoint JSON của SongsController
+      const uploadHeaders = {};
+      const uploadToken = localStorage.getItem('sw_token');
+      if (uploadToken) uploadHeaders['Authorization'] = `Bearer ${uploadToken}`;
       res = await fetch(`${API_BASE}/songs`, {
         method: 'POST',
+        headers: uploadHeaders,
         body: formData
       });
       if (!res.ok) {

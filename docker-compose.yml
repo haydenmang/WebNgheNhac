@@ -1,0 +1,14 @@
+services:
+  webnghenhac:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: soundwave-webnghenhac
+    ports:
+      - "8080:8080"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - ConnectionStrings__DefaultConnection=${DB_CONNECTION_STRING:-Server=host.docker.internal;Database=WebNgheNhacDB;Trusted_Connection=True;TrustServerCertificate=True}
+      - Jwt__Key=${JWT_SECRET_KEY:-WebNgheNhac_SoundWave_SuperSecret_JwtKey_2026_32Bytes!}
+      - Jwt__Issuer=WebNgheNhacApi
+      - Jwt__Audience=WebNgheNhacClient

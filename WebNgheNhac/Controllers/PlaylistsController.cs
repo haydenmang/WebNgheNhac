@@ -1,14 +1,17 @@
 ﻿using System.ComponentModel.DataAnnotations;
-using Microsoft.AspNetCore.Identity;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using WebNgheNhac.Authorization;
 using WebNgheNhac.Data;
 using WebNgheNhac.Models;
 
 namespace WebNgheNhac.Controllers
 {
     [ApiController]
-    [Route("api/[controller]")] //Đường dẫn: /api/playlist
+    [Authorize(Policy = PermissionCodes.PlaylistsManage)]
+    [Route("api/[controller]")] //Đường dẫn: /api/playlists
     public class PlaylistsController : ControllerBase
     {
         private readonly WebNgheNhacDbContext _context;
@@ -17,10 +20,22 @@ namespace WebNgheNhac.Controllers
             _context = context;
         }
 
+        private bool CanAccessOwnerData(int ownerUserId)
+        {
+            if (User.IsInRole("Admin")) return true;
+            var rawId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            return int.TryParse(rawId, out var currentUserId) && currentUserId == ownerUserId;
+        }
+
         // 1. GET: api/playlists/user/1 (Lấy tất cả playlist của 1 người dùng kèm danh sách ID bài hát)
         [HttpGet("user/{userId}")]
         public async Task<IActionResult> GetUserPlaylists(int userId)
         {
+            if (!CanAccessOwnerData(userId))
+            {
+                return Forbid();
+            }
+
             var playlists = await _context.Playlists
                 .Where(p => p.UserId == userId)
                 .Select(p => new
@@ -53,6 +68,11 @@ namespace WebNgheNhac.Controllers
                 return NotFound(new { message = "Không tìm thấy danh sách phát này" });
             }
 
+            if (!CanAccessOwnerData(playlist.UserId))
+            {
+                return Forbid();
+            }
+
             return Ok(new
             {
                 playlist.Id,
@@ -77,6 +97,11 @@ namespace WebNgheNhac.Controllers
         [HttpPost]
         public async Task<IActionResult> CreatePlaylist([FromBody] CreatePlaylistRequest request)
         {
+            if (!CanAccessOwnerData(request.UserId))
+            {
+                return Forbid();
+            }
+
             if (string.IsNullOrWhiteSpace(request.Name))
             {
                 return BadRequest(new { message = "Tên danh sách phát không được để trống" });
@@ -111,6 +136,10 @@ namespace WebNgheNhac.Controllers
             {
                 return NotFound(new { message = "Không tìm thấy danh sách phát cần sửa" });
             }
+            if (!CanAccessOwnerData(playlist.UserId))
+            {
+                return Forbid();
+            }
             if (string.IsNullOrWhiteSpace(request.Name))
             {
                 return BadRequest(new { message = "Tên danh sách phát không được để trống" });
@@ -131,6 +160,10 @@ namespace WebNgheNhac.Controllers
             if (playlist == null)
             {
                 return NotFound(new { message = "Danh sách phát không tồn tại" });
+            }
+            if (!CanAccessOwnerData(playlist.UserId))
+            {
+                return Forbid();
             }
 
             // Kiểm tra bài hát có tồn tại không
@@ -166,6 +199,16 @@ namespace WebNgheNhac.Controllers
         [HttpDelete("{playlistId}/songs/{songId}")]
         public async Task<IActionResult> RemoveSongFromPlaylist(int playlistId, int songId)
         {
+            var playlist = await _context.Playlists.FindAsync(playlistId);
+            if (playlist == null)
+            {
+                return NotFound(new { message = "Danh sách phát không tồn tại" });
+            }
+            if (!CanAccessOwnerData(playlist.UserId))
+            {
+                return Forbid();
+            }
+
             var item = await _context.PlaylistSongs
                 .FirstOrDefaultAsync(ps => ps.PlaylistId == playlistId && ps.SongId == songId);
             if (item == null)
@@ -189,6 +232,10 @@ namespace WebNgheNhac.Controllers
             if (playlist == null)
             {
                 return NotFound(new { message = "Không tìm thấy danh sách để xóa" });
+            }
+            if (!CanAccessOwnerData(playlist.UserId))
+            {
+                return Forbid();
             }
 
             if (playlist.PlaylistSongs.Any())

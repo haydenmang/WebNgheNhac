@@ -1,6 +1,8 @@
 ﻿using System.ComponentModel.DataAnnotations;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using WebNgheNhac.Authorization;
 using WebNgheNhac.Data;
 using WebNgheNhac.Models;
 using Supabase;
@@ -161,6 +163,7 @@ namespace WebNgheNhac.Controllers
         }
 
         // 4. POST: api/songs (Upload file MP3 và Ảnh lên Supabase hoặc lưu cục bộ rồi lưu vào SQL)
+        [Authorize(Policy = PermissionCodes.SongsManage)]
         [HttpPost]
         [Consumes("multipart/form-data")]
         public async Task<IActionResult> CreateSong(
@@ -219,6 +222,7 @@ namespace WebNgheNhac.Controllers
         }
 
         // 4b. POST: api/songs/json (Tạo bài hát qua JSON DTO - hiển thị rõ trên Swagger không bị trùng route)
+        [Authorize(Policy = PermissionCodes.SongsManage)]
         [HttpPost("json")]
         [Consumes("application/json")]
         public async Task<IActionResult> CreateSongFromJson([FromBody] CreateSongRequest request)
@@ -255,6 +259,7 @@ namespace WebNgheNhac.Controllers
         }
 
         // Tương thích ngược cho client cũ gọi POST /api/songs với application/json (ẩn khỏi Swagger để tránh trùng route)
+        [Authorize(Policy = PermissionCodes.SongsManage)]
         [HttpPost]
         [Consumes("application/json")]
         [ApiExplorerSettings(IgnoreApi = true)]
@@ -262,6 +267,7 @@ namespace WebNgheNhac.Controllers
             => CreateSongFromJson(request);
 
         // 4c. PUT: api/songs/{id} (Cập nhật thông tin bài hát qua JSON)
+        [Authorize(Policy = PermissionCodes.SongsManage)]
         [HttpPut("{id}")]
         [Consumes("application/json")]
         public async Task<IActionResult> UpdateSong(int id, [FromBody] UpdateSongRequest request)
@@ -295,6 +301,7 @@ namespace WebNgheNhac.Controllers
         }
 
         // 4d. PUT: api/songs/{id}/upload (Cập nhật bài hát kèm upload file MP3 / ảnh bìa mới)
+        [Authorize(Policy = PermissionCodes.SongsManage)]
         [HttpPut("{id}/upload")]
         [Consumes("multipart/form-data")]
         public async Task<IActionResult> UpdateSongWithFiles(
@@ -354,6 +361,7 @@ namespace WebNgheNhac.Controllers
         }
 
         // 5. DELETE: api/songs/{id}
+        [Authorize(Policy = PermissionCodes.SongsManage)]
         [HttpDelete("{id}")]
         public async Task<IActionResult> DeleteSong(int id)
         {
